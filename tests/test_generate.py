@@ -4,6 +4,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import requests
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import generate
@@ -80,6 +82,91 @@ class ErrorPageDirectivesTest(unittest.TestCase):
     def test_directives_are_emitted_in_ascending_order(self):
         lines = generate.error_page_directives({500, 404, 302}, self.allowed)
         self.assertEqual(lines, sorted(lines, key=lambda line: int(line.split()[1])))
+
+
+class NumericCodesTest(unittest.TestCase):
+    def test_class_entries_are_dropped_and_keys_become_ints(self):
+        document = {
+            "4xx": {"code": "4xx", "message": "Client Error", "description": "..."},
+            "404": {"code": 404, "message": "Not Found", "description": "..."},
+        }
+        self.assertEqual(generate.numeric_codes(document), {404: document["404"]})
+
+
+class DescribeChangesTest(unittest.TestCase):
+    def setUp(self):
+        self.local = {
+            "404": {"code": 404, "message": "Not Found", "description": "old wording"}
+        }
+
+    def test_identical_documents_report_nothing(self):
+        changes = generate.describe_changes(self.local, dict(self.local))
+        self.assertEqual(changes, {"added": [], "removed": [], "changed": []})
+
+    def test_code_new_upstream_is_reported_as_added(self):
+        upstream = dict(self.local)
+        upstream["425"] = {"code": 425, "message": "Too Early", "description": "..."}
+        self.assertEqual(generate.describe_changes(self.local, upstream)["added"], ["425"])
+
+    def test_code_dropped_upstream_is_reported_as_removed(self):
+        self.assertEqual(generate.describe_changes(self.local, {})["removed"], ["404"])
+
+    def test_reworded_entry_is_reported_as_changed(self):
+        upstream = {
+            "404": {"code": 404, "message": "Not Found", "description": "new wording"}
+        }
+        self.assertEqual(generate.describe_changes(self.local, upstream)["changed"], ["404"])
+
+    def test_renamed_entry_is_reported_as_changed(self):
+        upstream = {
+            "404": {"code": 404, "message": "Gone Fishing", "description": "old wording"}
+        }
+        self.assertEqual(generate.describe_changes(self.local, upstream)["changed"], ["404"])
+
+    def test_each_list_is_sorted(self):
+        local = {"500": {"a": 1}, "404": {"a": 1}}
+        upstream = {"502": {"a": 1}, "400": {"a": 1}}
+        changes = generate.describe_changes(local, upstream)
+        self.assertEqual(changes["added"], ["400", "502"])
+        self.assertEqual(changes["removed"], ["404", "500"])
+
+
+class ReportUpstreamChangesTest(unittest.TestCase):
+    def setUp(self):
+        self.document = {"404": {"code": 404, "message": "Not Found", "description": "x"}}
+        self.original_fetch = generate.fetch_document
+        self.addCleanup(setattr, generate, "fetch_document", self.original_fetch)
+
+    def test_an_unreachable_upstream_warns_instead_of_failing_the_build(self):
+        def unreachable(url=None):
+            raise requests.ConnectionError("Network is unreachable")
+
+        generate.fetch_document = unreachable
+        stream = io.StringIO()
+
+        generate.report_upstream_changes(self.document, stream=stream)
+
+        self.assertIn("could not check", stream.getvalue())
+
+    def test_a_changed_upstream_names_the_codes_and_the_refresh_command(self):
+        upstream = dict(self.document)
+        upstream["425"] = {"code": 425, "message": "Too Early", "description": "y"}
+        generate.fetch_document = lambda url=None: (b"", upstream)
+        stream = io.StringIO()
+
+        generate.report_upstream_changes(self.document, stream=stream)
+
+        output = stream.getvalue()
+        self.assertIn("425", output)
+        self.assertIn("make refresh", output)
+
+    def test_an_unchanged_upstream_stays_quiet(self):
+        generate.fetch_document = lambda url=None: (b"", dict(self.document))
+        stream = io.StringIO()
+
+        generate.report_upstream_changes(self.document, stream=stream)
+
+        self.assertEqual(stream.getvalue(), "")
 
 
 class MainTest(unittest.TestCase):

@@ -22,7 +22,9 @@ with a different status code source, 3xx pages, and a Makefile driven build.
 - nginx with `ngx_http_sub_module`, used to substitute the hostname into page titles. It ships in
   the official nginx packages and Docker images, and in Debian/Ubuntu's `nginx-full`. Check with
   `nginx -V 2>&1 | grep -o with-http_sub_module`.
-- Python 3 with `requests`, only if you want to regenerate the pages.
+- Python 3 with `requests`, only if you want to regenerate the pages. Regenerating works offline,
+  since the status code list is cached in `codes.json`; the network is only used to check for a
+  newer list.
 
 ## Install
 
@@ -76,10 +78,26 @@ on). `snippets/error_pages.conf` pulls that in and adds two locations:
 ## Regenerating the pages
 
 ```bash
-make        # fetch the code list, rewrite every NNN.html and error_pages_content.conf
-make test   # unit tests for the generator, no network needed
-make clean  # remove the generated pages
+make          # rewrite every NNN.html and error_pages_content.conf from codes.json
+make refresh  # pull the latest upstream code list into codes.json, then regenerate
+make test     # unit tests for the generator, no network needed
+make clean    # remove the generated pages
 ```
+
+Pages are built from `codes.json`, a cached copy of the
+[status.js.org](https://status.js.org/codes.json) list, so a plain `make` is reproducible and
+works offline. After generating, it checks upstream and tells you if the list has moved on:
+
+```
+note: upstream code list has changed since codes.json
+      added:   451
+      changed: 404, 503
+      run `make refresh` to pull it in
+```
+
+Nothing is pulled in until you run `make refresh`, so an upstream reword can never silently
+rewrite your pages. If the check cannot reach the network it prints a note and the build still
+succeeds.
 
 Restrict which codes get pages with `RANGES`, which accepts ranges and bare codes:
 

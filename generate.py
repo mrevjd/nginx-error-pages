@@ -1,10 +1,13 @@
-"""Render styled nginx error pages from the status.js.org status code list."""
+"""Render styled nginx error pages from a cached copy of the status.js.org code list."""
 
 import argparse
+import json
+import sys
 
 import requests
 
 CODES_URL = "https://status.js.org/codes.json"
+CODES_FILE = "codes.json"
 DEFAULT_RANGES = "300-308,400-599"
 
 # Written by hand: 418 has its own teapot layout, and 425 is absent from the
@@ -46,11 +49,61 @@ def error_page_directives(feed_codes, allowed):
     return ["error_page %d /%d.html;" % (code, code) for code in sorted(codes - NO_BODY)]
 
 
-def fetch_codes(url=CODES_URL):
-    """Fetch the upstream list, keyed by int. Class entries ("4xx") are dropped."""
+def numeric_codes(document):
+    """Drop the "1xx", "2xx" class entries and key the rest by int."""
+    return {int(key): value for key, value in document.items() if key.isdigit()}
+
+
+def describe_changes(local, upstream):
+    """Which entries upstream has added, dropped, or reworded since the cache."""
+    local_keys, upstream_keys = set(local), set(upstream)
+    return {
+        "added": sorted(upstream_keys - local_keys),
+        "removed": sorted(local_keys - upstream_keys),
+        "changed": sorted(
+            key for key in local_keys & upstream_keys if local[key] != upstream[key]
+        ),
+    }
+
+
+def load_document(path=CODES_FILE):
+    with open(path) as f:
+        return json.load(f)
+
+
+def fetch_document(url=CODES_URL):
+    """Fetch the upstream list as (raw bytes, parsed).
+
+    The bytes are what gets cached, so the file on disk stays byte-identical to
+    upstream and a later comparison is not confused by reformatting.
+    """
     response = requests.get(url)
     response.raise_for_status()
-    return {int(k): v for k, v in response.json().items() if k.isdigit()}
+    return response.content, json.loads(response.content)
+
+
+def report_upstream_changes(document, url=CODES_URL, stream=sys.stderr):
+    """Warn if upstream has moved on. Best effort: an offline run still succeeds."""
+    try:
+        _, upstream = fetch_document(url)
+    except (requests.RequestException, ValueError) as exc:
+        # The full requests message drags in a urllib3 traceback, which buries
+        # the point: the build succeeded, the check did not run.
+        print(
+            "note: could not check for a newer code list (%s)" % type(exc).__name__,
+            file=stream,
+        )
+        return
+
+    changes = describe_changes(document, upstream)
+    if not any(changes.values()):
+        return
+
+    print("note: upstream code list has changed since %s" % CODES_FILE, file=stream)
+    for label in ("added", "removed", "changed"):
+        if changes[label]:
+            print("      %-9s%s" % (label + ":", ", ".join(changes[label])), file=stream)
+    print("      run `make refresh` to pull it in", file=stream)
 
 
 def render_pages(codes, allowed):
@@ -74,6 +127,11 @@ def main(argv=None):
         default=DEFAULT_RANGES,
         help="status code ranges to generate (default: %(default)s)",
     )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="fetch the latest code list into %s before generating" % CODES_FILE,
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -81,12 +139,24 @@ def main(argv=None):
     except ValueError as exc:
         parser.error(str(exc))
 
-    codes = fetch_codes()
+    if args.refresh:
+        raw, document = fetch_document()
+        with open(CODES_FILE, "wb") as f:
+            f.write(raw)
+        print("Updated %s" % CODES_FILE)
+    else:
+        document = load_document()
+
+    codes = numeric_codes(document)
     render_pages(codes, allowed)
 
     with open("snippets/error_pages_content.conf", "w") as epc:
         for line in error_page_directives(codes, allowed):
             print(line, file=epc)
+
+    if not args.refresh:
+        sys.stdout.flush()  # keep the notice below the generated-page lines when piped
+        report_upstream_changes(document)
 
 
 if __name__ == "__main__":

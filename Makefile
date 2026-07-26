@@ -4,6 +4,10 @@ RANGES ?= 300-308,400-599
 all:
 	$(PYTHON) generate.py --ranges $(RANGES)
 
+# Pull the latest upstream code list into codes.json, then regenerate from it.
+refresh:
+	$(PYTHON) generate.py --refresh --ranges $(RANGES)
+
 test:
 	$(PYTHON) -m unittest discover -s tests
 
@@ -11,4 +15,4 @@ test:
 clean:
 	find . -maxdepth 1 -iname '[0-9][0-9][0-9].html' -not -iname '418.html' -not -iname '425.html' -exec rm \{\} \;
 
-.PHONY: all test clean
+.PHONY: all refresh test clean
