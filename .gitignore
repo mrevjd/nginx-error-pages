@@ -1,0 +1,5 @@
+# Stale release artifact, not produced by any make target
+build/
+
+# Local agent notes
+CLAUDE.md
