@@ -77,14 +77,24 @@ on). `snippets/error_pages.conf` pulls that in and adds two locations:
 
 ```bash
 make        # fetch the code list, rewrite every NNN.html and error_pages_content.conf
+make test   # unit tests for the generator, no network needed
 make clean  # remove the generated pages
+```
+
+Restrict which codes get pages with `RANGES`, which accepts ranges and bare codes:
+
+```bash
+make RANGES=400-599      # 4xx and 5xx only
+make RANGES=404,410,500  # just those three
 ```
 
 To restyle, edit `templates/1xx.html` through `templates/5xx.html` and run `make`. Each template
 uses the placeholders `$ERROR_CODE`, `$ERROR_NAME`, and `$ERROR_DESC`.
 
-Two pages are hand written and are not regenerated: `418.html`, which has its own teapot layout,
-and `425.html`, which is missing from the upstream code list. `make clean` preserves both.
+Two pages are hand written and are never regenerated: `418.html`, which has its own teapot layout,
+and `425.html`, which is missing from the upstream code list. Both are listed in `HAND_MAINTAINED`
+in `generate.py`, both are preserved by `make clean`, and both still get an `error_page` directive
+so nginx serves them.
 
 304 is deliberately left out of the `error_page` directives, since a 304 response carries no body.
 

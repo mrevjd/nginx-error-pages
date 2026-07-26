@@ -1,5 +1,7 @@
 # Stale release artifact, not produced by any make target
 build/
 
+__pycache__/
+
 # Local agent notes
 CLAUDE.md
