@@ -4,4 +4,4 @@ build/
 __pycache__/
 
 # Local agent notes
-CLAUDE.md
+CLAUDE.local.md
